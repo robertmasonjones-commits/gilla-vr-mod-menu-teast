@@ -1,0 +1,659 @@
+
+using UnityEngine;
+using UnityEngine.UI;
+using UnityEngine.EventSystems;
+using UnityEngine.Events;
+using System.Collections.Generic;
+
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
+
+public class GillaUltimateMenu : MonoBehaviour
+{
+    [Header("VR Menu")]
+    public Transform leftHandAnchor;
+    public Transform rightHandAnchor;
+    public bool useLeftHand = true;
+    public KeyCode desktopToggleKey = KeyCode.F4;
+
+    public Vector3 menuPositionOffset = new Vector3(0f, 0f, 0.15f);
+    public Vector3 menuRotationOffset = Vector3.zero;
+
+    [Header("Menu Size")]
+    [Range(0.5f, 2f)]
+    public float menuScale = 1f;
+
+    [Header("Theme")]
+    public Color primaryColor = Color.cyan;
+    public Color secondaryColor = Color.magenta;
+    public Color backgroundColor = new Color(0.04f, 0.04f, 0.08f);
+
+    public bool rainbowMode = false;
+    public float rainbowSpeed = 0.5f;
+
+    [Header("Custom Toggles")]
+    public string[] customToggleNames =
+    {
+        "Custom Option 1",
+        "Custom Option 2",
+        "Custom Option 3",
+        "Custom Option 4"
+    };
+
+    private bool[] toggleStates;
+
+    private Canvas menuCanvas;
+    private Transform menuTransform;
+    private Image panelImage;
+    private Image previewImage;
+
+    private Slider redSlider;
+    private Slider greenSlider;
+    private Slider blueSlider;
+    private Slider sizeSlider;
+
+    private Text rainbowButtonText;
+
+    private readonly List<Image> themeImages = new List<Image>();
+    private readonly List<Button> buttons = new List<Button>();
+    private readonly List<Text> toggleLabels = new List<Text>();
+
+    private float rainbowHue;
+
+    void Start()
+    {
+        toggleStates = new bool[customToggleNames.Length];
+
+        EnsureEventSystem();
+
+        CreateMenu();
+
+        UpdateVRPosition();
+
+        LoadTheme();
+        SyncColourSliders();
+        UpdateTheme();
+    }
+
+    void Update()
+    {
+        bool togglePressed = false;
+
+#if ENABLE_INPUT_SYSTEM
+        if (Keyboard.current != null &&
+            Keyboard.current.f4Key.wasPressedThisFrame)
+        {
+            togglePressed = true;
+        }
+#elif ENABLE_LEGACY_INPUT_MANAGER
+        if (Input.GetKeyDown(desktopToggleKey))
+        {
+            togglePressed = true;
+        }
+#endif
+
+        if (togglePressed)
+            ToggleMenu();
+
+        UpdateVRPosition();
+
+        if (rainbowMode)
+        {
+            rainbowHue += Time.deltaTime * rainbowSpeed * 0.1f;
+
+            if (rainbowHue > 1f)
+                rainbowHue -= 1f;
+
+            primaryColor = Color.HSVToRGB(
+                rainbowHue, 0.85f, 1f);
+
+            UpdateTheme();
+        }
+    }
+
+    // EVENT SYSTEM
+
+    void EnsureEventSystem()
+    {
+        if (FindObjectOfType<EventSystem>() != null)
+            return;
+
+        GameObject eventObject =
+            new GameObject("GILLA EventSystem");
+
+        eventObject.AddComponent<EventSystem>();
+
+#if ENABLE_LEGACY_INPUT_MANAGER && !ENABLE_INPUT_SYSTEM
+        eventObject.AddComponent<StandaloneInputModule>();
+#endif
+    }
+
+    // MENU CREATION
+
+    void CreateMenu()
+    {
+        GameObject canvasObject =
+            new GameObject("GILLA ULTIMATE MENU");
+
+        menuTransform = canvasObject.transform;
+
+        menuCanvas = canvasObject.AddComponent<Canvas>();
+        menuCanvas.renderMode = RenderMode.WorldSpace;
+
+        CanvasScaler scaler =
+            canvasObject.AddComponent<CanvasScaler>();
+
+        scaler.dynamicPixelsPerUnit = 10;
+
+        canvasObject.AddComponent<GraphicRaycaster>();
+
+        RectTransform canvasRect =
+            menuCanvas.GetComponent<RectTransform>();
+
+        canvasRect.sizeDelta = new Vector2(600, 850);
+
+        UpdateMenuScale();
+
+        GameObject panel =
+            CreateUIObject("Main Panel", menuTransform);
+
+        RectTransform panelRect =
+            panel.GetComponent<RectTransform>();
+
+        panelRect.anchorMin = Vector2.zero;
+        panelRect.anchorMax = Vector2.one;
+        panelRect.offsetMin = Vector2.zero;
+        panelRect.offsetMax = Vector2.zero;
+
+        panelImage = panel.AddComponent<Image>();
+        panelImage.color = backgroundColor;
+
+        VerticalLayoutGroup layout =
+            panel.AddComponent<VerticalLayoutGroup>();
+
+        layout.padding = new RectOffset(20, 20, 20, 20);
+        layout.spacing = 10;
+        layout.childControlHeight = false;
+        layout.childControlWidth = true;
+        layout.childForceExpandHeight = false;
+
+        AddText(panel.transform, "GILLA ULTIMATE MENU 3.0", 30);
+        AddText(panel.transform, "ADVANCED VR CONTROL PANEL", 17);
+
+        AddSection(panel.transform, "THEME SETTINGS");
+
+        CreateColourSlider(panel.transform, "RED", out redSlider);
+        CreateColourSlider(panel.transform, "GREEN", out greenSlider);
+        CreateColourSlider(panel.transform, "BLUE", out blueSlider);
+
+        previewImage = CreatePreview(panel.transform);
+
+        AddButton(panel.transform, "RANDOM COLOUR", RandomColour);
+        AddButton(panel.transform, "RAINBOW MODE", ToggleRainbow);
+        AddButton(panel.transform, "SAVE THEME", SaveTheme);
+        AddButton(panel.transform, "LOAD THEME", LoadTheme);
+
+        AddSection(panel.transform, "VR SETTINGS");
+
+        AddText(panel.transform, "MENU SIZE", 15);
+
+        sizeSlider = CreateSlider(
+            panel.transform, 0.5f, 2f, menuScale,
+            value =>
+            {
+                menuScale = value;
+                UpdateMenuScale();
+            });
+
+        AddButton(panel.transform, "SWITCH HAND", SwitchHand);
+        AddButton(panel.transform, "HIDE / SHOW MENU", ToggleMenu);
+
+        AddSection(panel.transform, "CUSTOM TOGGLES");
+
+        for (int i = 0; i < customToggleNames.Length; i++)
+        {
+            int index = i;
+
+            AddButton(
+                panel.transform,
+                customToggleNames[index] + ": OFF",
+                () => ToggleCustomOption(index));
+        }
+
+        AddButton(panel.transform, "RESET SETTINGS", ResetSettings);
+
+        UpdateTheme();
+    }
+
+    // VR POSITION
+
+    void UpdateVRPosition()
+    {
+        if (menuTransform == null)
+            return;
+
+        Transform anchor =
+            useLeftHand ? leftHandAnchor : rightHandAnchor;
+
+        // Follow the selected VR hand if assigned.
+        if (anchor != null)
+        {
+            menuTransform.position =
+                anchor.TransformPoint(menuPositionOffset);
+
+            menuTransform.rotation =
+                anchor.rotation *
+                Quaternion.Euler(menuRotationOffset);
+
+            return;
+        }
+
+        // Otherwise, place the menu in front of the camera.
+        Camera mainCamera = Camera.main;
+
+        if (mainCamera != null)
+        {
+            menuTransform.position =
+                mainCamera.transform.TransformPoint(
+                    0f, 0f, 0.6f);
+
+            menuTransform.rotation =
+                mainCamera.transform.rotation;
+        }
+    }
+
+    void SwitchHand()
+    {
+        useLeftHand = !useLeftHand;
+    }
+
+    void UpdateMenuScale()
+    {
+        if (menuTransform != null)
+        {
+            menuTransform.localScale =
+                Vector3.one * 0.001f * menuScale;
+        }
+    }
+
+    // COLOUR SETTINGS
+
+    void CreateColourSlider(
+        Transform parent,
+        string label,
+        out Slider slider)
+    {
+        AddText(parent, label, 15);
+
+        slider = CreateSlider(
+            parent, 0f, 1f, 1f,
+            value => UpdateRGB());
+    }
+
+    void UpdateRGB()
+    {
+        if (redSlider == null ||
+            greenSlider == null ||
+            blueSlider == null)
+            return;
+
+        primaryColor = new Color(
+            redSlider.value,
+            greenSlider.value,
+            blueSlider.value,
+            1f);
+
+        rainbowMode = false;
+
+        UpdateRainbowButton();
+        UpdateTheme();
+    }
+
+    void RandomColour()
+    {
+        primaryColor = Random.ColorHSV();
+
+        rainbowMode = false;
+
+        SyncColourSliders();
+        UpdateRainbowButton();
+        UpdateTheme();
+    }
+
+    void SyncColourSliders()
+    {
+        if (redSlider == null ||
+            greenSlider == null ||
+            blueSlider == null)
+            return;
+
+        redSlider.SetValueWithoutNotify(primaryColor.r);
+        greenSlider.SetValueWithoutNotify(primaryColor.g);
+        blueSlider.SetValueWithoutNotify(primaryColor.b);
+    }
+
+    void ToggleRainbow()
+    {
+        rainbowMode = !rainbowMode;
+        UpdateRainbowButton();
+    }
+
+    void UpdateRainbowButton()
+    {
+        if (rainbowButtonText != null)
+        {
+            rainbowButtonText.text =
+                rainbowMode ? "RAINBOW: ON" : "RAINBOW: OFF";
+        }
+    }
+
+    // THEME
+
+    void UpdateTheme()
+    {
+        if (panelImage != null)
+            panelImage.color = backgroundColor;
+
+        foreach (Image image in themeImages)
+        {
+            if (image != null)
+                image.color = primaryColor;
+        }
+
+        if (previewImage != null)
+            previewImage.color = primaryColor;
+    }
+
+    void SaveTheme()
+    {
+        PlayerPrefs.SetFloat("GILLA_R", primaryColor.r);
+        PlayerPrefs.SetFloat("GILLA_G", primaryColor.g);
+        PlayerPrefs.SetFloat("GILLA_B", primaryColor.b);
+
+        PlayerPrefs.SetFloat("GILLA_BG_R", backgroundColor.r);
+        PlayerPrefs.SetFloat("GILLA_BG_G", backgroundColor.g);
+        PlayerPrefs.SetFloat("GILLA_BG_B", backgroundColor.b);
+
+        PlayerPrefs.Save();
+
+        Debug.Log("GILLA theme saved.");
+    }
+
+    void LoadTheme()
+    {
+        primaryColor = new Color(
+            PlayerPrefs.GetFloat("GILLA_R", 0f),
+            PlayerPrefs.GetFloat("GILLA_G", 1f),
+            PlayerPrefs.GetFloat("GILLA_B", 1f));
+
+        backgroundColor = new Color(
+            PlayerPrefs.GetFloat("GILLA_BG_R", 0.04f),
+            PlayerPrefs.GetFloat("GILLA_BG_G", 0.04f),
+            PlayerPrefs.GetFloat("GILLA_BG_B", 0.08f));
+
+        SyncColourSliders();
+        UpdateTheme();
+    }
+
+    // CUSTOM OPTIONS
+
+    void ToggleCustomOption(int index)
+    {
+        if (index < 0 || index >= toggleStates.Length)
+            return;
+
+        toggleStates[index] = !toggleStates[index];
+
+        if (index < toggleLabels.Count &&
+            toggleLabels[index] != null)
+        {
+            toggleLabels[index].text =
+                customToggleNames[index] +
+                (toggleStates[index] ? ": ON" : ": OFF");
+        }
+
+        Debug.Log(
+            customToggleNames[index] +
+            ": " + toggleStates[index]);
+    }
+
+    // RESET
+
+    void ResetSettings()
+    {
+        primaryColor = Color.cyan;
+
+        backgroundColor =
+            new Color(0.04f, 0.04f, 0.08f);
+
+        rainbowMode = false;
+        rainbowSpeed = 0.5f;
+        menuScale = 1f;
+        useLeftHand = true;
+
+        for (int i = 0; i < toggleStates.Length; i++)
+            toggleStates[i] = false;
+
+        SyncColourSliders();
+        UpdateMenuScale();
+        UpdateRainbowButton();
+        UpdateTheme();
+
+        Debug.Log("GILLA settings reset.");
+    }
+
+    // MENU CONTROLS
+
+    void ToggleMenu()
+    {
+        if (menuCanvas != null)
+            menuCanvas.enabled = !menuCanvas.enabled;
+    }
+
+    // UI HELPERS
+
+    GameObject CreateUIObject(
+        string objectName,
+        Transform parent)
+    {
+        GameObject obj = new GameObject(objectName);
+
+        obj.transform.SetParent(parent, false);
+
+        obj.AddComponent<RectTransform>();
+
+        return obj;
+    }
+
+    void AddSection(Transform parent, string title)
+    {
+        AddText(parent, "-------- " + title + " --------", 19);
+    }
+
+    void AddText(
+        Transform parent,
+        string content,
+        int size)
+    {
+        GameObject obj =
+            CreateUIObject("Label", parent);
+
+        Text text = obj.AddComponent<Text>();
+
+        text.text = content;
+        text.font =
+            Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+        text.fontSize = size;
+        text.alignment = TextAnchor.MiddleCenter;
+        text.color = Color.white;
+
+        obj.GetComponent<RectTransform>().sizeDelta =
+            new Vector2(560, 42);
+    }
+
+    void AddButton(
+        Transform parent,
+        string content,
+        UnityAction action)
+    {
+        GameObject obj =
+            CreateUIObject(content, parent);
+
+        Image image = obj.AddComponent<Image>();
+        image.color = primaryColor;
+
+        Button button = obj.AddComponent<Button>();
+
+        button.targetGraphic = image;
+        button.onClick.AddListener(action);
+
+        buttons.Add(button);
+        themeImages.Add(image);
+
+        GameObject labelObject =
+            CreateUIObject("Label", obj.transform);
+
+        Text label = labelObject.AddComponent<Text>();
+
+        label.text = content;
+        label.font =
+            Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+        label.fontSize = 17;
+        label.alignment = TextAnchor.MiddleCenter;
+        label.color = Color.black;
+
+        RectTransform labelRect =
+            labelObject.GetComponent<RectTransform>();
+
+        labelRect.anchorMin = Vector2.zero;
+        labelRect.anchorMax = Vector2.one;
+        labelRect.offsetMin = Vector2.zero;
+        labelRect.offsetMax = Vector2.zero;
+
+        obj.GetComponent<RectTransform>().sizeDelta =
+            new Vector2(560, 48);
+
+        if (content.StartsWith("RAINBOW MODE"))
+            rainbowButtonText = label;
+
+        if (content.EndsWith(": OFF"))
+            toggleLabels.Add(label);
+    }
+
+    Slider CreateSlider(
+        Transform parent,
+        float min,
+        float max,
+        float value,
+        UnityAction<float> callback)
+    {
+        GameObject sliderObject =
+            CreateUIObject("Slider", parent);
+
+        RectTransform sliderRect =
+            sliderObject.GetComponent<RectTransform>();
+
+        sliderRect.sizeDelta = new Vector2(540, 35);
+
+        GameObject backgroundObject =
+            CreateUIObject("Background", sliderObject.transform);
+
+        Image backgroundImage =
+            backgroundObject.AddComponent<Image>();
+
+        backgroundImage.color = Color.gray;
+
+        RectTransform backgroundRect =
+            backgroundObject.GetComponent<RectTransform>();
+
+        backgroundRect.anchorMin = new Vector2(0f, 0.25f);
+        backgroundRect.anchorMax = new Vector2(1f, 0.75f);
+        backgroundRect.offsetMin = Vector2.zero;
+        backgroundRect.offsetMax = Vector2.zero;
+
+        GameObject fillArea =
+            CreateUIObject("Fill Area", sliderObject.transform);
+
+        RectTransform fillAreaRect =
+            fillArea.GetComponent<RectTransform>();
+
+        fillAreaRect.anchorMin = new Vector2(0f, 0.25f);
+        fillAreaRect.anchorMax = new Vector2(1f, 0.75f);
+        fillAreaRect.offsetMin = new Vector2(5f, 0f);
+        fillAreaRect.offsetMax = new Vector2(-5f, 0f);
+
+        GameObject fillObject =
+            CreateUIObject("Fill", fillArea.transform);
+
+        Image fillImage = fillObject.AddComponent<Image>();
+        fillImage.color = primaryColor;
+
+        RectTransform fillRect =
+            fillObject.GetComponent<RectTransform>();
+
+        fillRect.anchorMin = Vector2.zero;
+        fillRect.anchorMax = Vector2.one;
+        fillRect.offsetMin = Vector2.zero;
+        fillRect.offsetMax = Vector2.zero;
+
+        GameObject handleArea =
+            CreateUIObject("Handle Slide Area", sliderObject.transform);
+
+        RectTransform handleAreaRect =
+            handleArea.GetComponent<RectTransform>();
+
+        handleAreaRect.anchorMin = Vector2.zero;
+        handleAreaRect.anchorMax = Vector2.one;
+        handleAreaRect.offsetMin = new Vector2(10f, 0f);
+        handleAreaRect.offsetMax = new Vector2(-10f, 0f);
+
+        GameObject handleObject =
+            CreateUIObject("Handle", handleArea.transform);
+
+        Image handleImage = handleObject.AddComponent<Image>();
+        handleImage.color = Color.white;
+
+        RectTransform handleRect =
+            handleObject.GetComponent<RectTransform>();
+
+        handleRect.sizeDelta = new Vector2(22, 30);
+
+        Slider slider =
+            sliderObject.AddComponent<Slider>();
+
+        slider.minValue = min;
+        slider.maxValue = max;
+        slider.direction = Slider.Direction.LeftToRight;
+
+        slider.fillRect = fillRect;
+        slider.handleRect = handleRect;
+        slider.targetGraphic = handleImage;
+
+        slider.value = value;
+        slider.onValueChanged.AddListener(callback);
+
+        return slider;
+    }
+
+    Image CreatePreview(Transform parent)
+    {
+        GameObject obj =
+            CreateUIObject("Colour Preview", parent);
+
+        Image image = obj.AddComponent<Image>();
+        image.color = primaryColor;
+
+        obj.GetComponent<RectTransform>().sizeDelta =
+            new Vector2(540, 55);
+
+        return image;
+    }
+
+    void OnDestroy()
+    {
+        PlayerPrefs.Save();
+    }
+}
